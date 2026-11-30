@@ -39,6 +39,9 @@ export function SeatAnalysis({ report, busy, onApply }: {
     <details className="seat-settings"><summary>بررسی و تنظیم ستون‌های محاسبه</summary>
       {report.sources.map(source => {
         const m = mappings[source.id];
+        if (source.role === "people_roster") return <fieldset key={source.id}><legend>{source.name}</legend><p>فهرست نفرات برای مرجع تطبیق است؛ چون فایل سیت‌ها وضعیت اشغال را دارد، این ردیف‌ها جداگانه دوباره شمرده نمی‌شوند.</p></fieldset>;
+        if (source.role === "building_lookup") return <fieldset key={source.id}><legend>{source.name}</legend><p>این فایل فقط برای نمایش نام ساختمان و طبقه استفاده شده و ظرفیت آن دوباره شمرده نمی‌شود.</p></fieldset>;
+        if (source.role === "supporting") return <fieldset key={source.id}><legend>{source.name}</legend><p>این فایل ستون‌های ظرفیت یا فهرست سیت قابل محاسبه ندارد و در جمع ظرفیت وارد نمی‌شود.</p></fieldset>;
         const fields: SeatField[] = m.mode === "counts" ? ["building","floor","capacity","people","free"] : ["building","floor","seat","status","occupant"];
         return <fieldset key={source.id}><legend>{source.name}</legend>
           <label>هر ردیف نشان‌دهنده چیست؟<select value={m.mode} onChange={e => update(source.id,{ mode: e.target.value as SeatMapping["mode"] })}>
