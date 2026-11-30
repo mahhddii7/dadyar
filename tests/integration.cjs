@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
 const {spawn} = require('node:child_process');
-const {mkdtemp,rm,access} = require('node:fs/promises');
+const {mkdtemp,rm,access,readFile} = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
 const ExcelJS = require('exceljs');
@@ -77,9 +77,60 @@ async function main(){
   const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j3ioAAAAASUVORK5CYII=','base64');
   const image=await upload([{name:'scan.png',bytes:png}]);assert.equal(image.status,201);assert.equal(image.sources[0].rowCount,2);assert.equal(image.sources[0].extraction.method,'vision-ocr');
   const health=await fetch(base+'/api/health',{method:'POST'}).then(r=>r.json());assert.equal(health.connected,true);
+  const page = await fetch(base).then(r => r.text());
+  assert.match(page,/dir="rtl"/); assert.match(page,/گراف دانش/); assert.match(page,/منابع تحلیل/);
+  const workplaceNames = ['seats.csv','people.csv','buildings.csv','note.txt'];
+  const synthetic = await Promise.all(workplaceNames.map(async name => ({name,bytes:await readFile(path.join(__dirname,'../examples/workplace',name))})));
+  const workplace = await upload(synthetic);
+  assert.equal(workplace.sources.length,4);
+  const byName = Object.fromEntries(workplace.sources.map(s => [s.name,s.id]));
+  const selected = Object.values(byName);
+  const requestsBeforeLocalAnalysis = requests;
+  const release = await chat({question:'کدوم طبقه رو بفروشم؟',sourceIds:selected});
+  assert.equal(release.status,200); assert.equal(release.usedModel,false);
+  assert.deepEqual([release.result.capacity,release.result.demand],[6,5]);
+  const steps = release.result.scenarios[0].steps;
+  assert.equal(steps.length,1); assert.match(steps[0].place,/باران/); assert.equal(steps[0].spare,0);
+  assert.match(release.note,/سند/);
+  const reference = steps[0].citation;
+  const row = await fetch(base+'/api/files/'+reference.sourceId+'?'+new URLSearchParams({sheet:reference.sheet,row:reference.rowNumber})).then(r => r.json());
+  assert.equal(row.source.preview.length,1);
+  assert.equal(row.source.preview[0]['شناسه_ساختمان'],'B02'); assert.equal(row.source.preview[0].__row,7);
+  const missingRow = await fetch(base+'/api/files/'+reference.sourceId+'?row=2000'); assert.equal(missingRow.status,404);
+  const graph = async body => {
+    const r = await fetch(base+'/api/graph',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    return {status:r.status,...await r.json()};
+  };
+  const focused = await graph({sourceIds:selected,search:'P01'});
+  assert.equal(focused.status,200);
+  assert.equal(focused.nodes.find(n => n.key===focused.focus).label,'سارا');
+  assert.equal(focused.documents[0].sourceId,byName['note.txt']);
+  const section = await fetch(base+'/api/files/'+byName['note.txt']+'?section=1').then(r => r.json());
+  assert.match(section.source.previewText,/P01/);
+  const fromGraph = await chat({question:'ارتباط‌های P01 را نشان بده',sourceIds:selected,graphFocus:focused.focus});
+  assert.equal(fromGraph.usedModel,false); assert.match(fromGraph.answer,/سرو/);
+  const location = await chat({question:'سارا کجاست؟',sourceIds:selected});
+  assert.match(location.answer,/همکف/); assert.match(location.answer,/سرو/); assert.doesNotMatch(location.answer,/باران/);
+  const restricted = await graph({sourceIds:[byName['seats.csv']],search:'سارا'});
+  assert.equal(restricted.nodes.length,0); assert.equal(restricted.documents.length,0);
+  const book3 = new ExcelJS.Workbook();
+  for (const data of synthetic.slice(0,3)) {
+    const sheet = book3.addWorksheet(data.name);
+    data.bytes.toString().trim().split('\n').forEach(line => sheet.addRow(line.split(',')));
+  }
+  const workbook = await upload([{name:'workplace.xlsx',bytes:Buffer.from(await book3.xlsx.writeBuffer())}]);
+  const workbookId = workbook.sources[0].id;
+  const fromBook = await chat({question:'کدوم طبقه رو بفروشم؟',sourceIds:[workbookId]});
+  assert.deepEqual([fromBook.result.capacity,fromBook.result.demand],[6,5]);
+  const bookRef = fromBook.result.scenarios[0].steps[0].citation;
+  assert.deepEqual([bookRef.sourceId,bookRef.sheet,bookRef.rowNumber],[workbookId,'seats.csv',7]);
+  assert.equal(requests,requestsBeforeLocalAnalysis);
+  const dropNote = await fetch(base+'/api/files/'+byName['note.txt'],{method:'DELETE'});
+  assert.equal(dropNote.status,200); assert.equal((await graph({sourceIds:selected})).status,404);
+  assert.deepEqual((await graph({sourceIds:selected.filter(id => id!==byName['note.txt']),search:'P01'})).documents,[]);
   const deletion=await fetch(base+`/api/files/${ids[0]}`,{method:'DELETE'});assert.equal(deletion.status,200);
   await assert.rejects(access(path.join(temp,'originals',ids[0])));assert.equal((await fetch(base+`/api/files/${ids[0]}`)).status,404);
-  console.log('PASS: identity, partial batch, original download/delete, 208-row multi-file analysis, invalid-number repair, scoped history, selected-file boundary, last document chunk, multi-sheet workbook, OCR protocol, live connection probe.');
+  console.log('PASS: identity, partial batch, original download/delete, 208-row multi-file analysis, invalid-number repair, scoped history, selected-file boundary, last document chunk, multi-sheet workbook, OCR protocol, live connection probe, RTL workspace, graph-to-chat, independent evidence by selection, cited row 7, deletion, all-file and multi-sheet sale plan.');
  } finally {server.kill();await new Promise(r=>mock.close(r));await rm(temp,{recursive:true,force:true});}
 }
 main().catch(error=>{console.error(error);process.exitCode=1;mock.close();});

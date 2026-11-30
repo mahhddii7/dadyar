@@ -5,6 +5,7 @@ import { Activity, ArrowDownToLine, Check, ChevronDown, FilePlus2, HardDrive, La
 import { ChatWorkspace } from "@/components/chat-workspace";
 import { SourceList } from "@/components/source-list";
 import { SourcePreview } from "@/components/source-preview";
+import type { Citation } from "@/server/storage/types";
 import type { Source } from "@/types/app";
 
 interface ModelStatus { provider: string; model: string | null; available: boolean; message: string; }
@@ -13,6 +14,7 @@ export function AppShell() {
   const [sources, setSources] = useState<Source[]>([]);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [modelStatus, setModelStatus] = useState<ModelStatus | null>(null);
+  const [connection, setConnection] = useState<{ ok: boolean; message: string } | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
   const [dragging, setDragging] = useState(false);
@@ -21,6 +23,10 @@ export function AppShell() {
   const [previewSource, setPreviewSource] = useState<Source | null>(null);
   const [previewLoading, setPreviewLoading] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [thread, setThread] = useState(0);
+  const [target, setTarget] = useState<Citation | null>(null);
+  const previewController = useRef<AbortController | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const refresh = useCallback(async () => {
@@ -74,16 +80,36 @@ export function AppShell() {
     }
   }, [refresh]);
 
-  async function preview(id: string) {
+  useEffect(() => {
+    function shortcut(event: KeyboardEvent) {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault(); setThread(n => n + 1); setSourcesOpen(false);
+      }
+      if (event.key === "Escape") setSourcesOpen(false);
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, []);
+
+  async function preview(id: string, ref?: Citation) {
+    previewController.current?.abort();
+    const controller = new AbortController();
+    previewController.current = controller;
+    setSourcesOpen(false);
+    setTarget(ref ?? null);
     setPreviewSource(null);
     setPreviewLoading(true);
     try {
-      const response = await fetch(`/api/files/${id}`);
+      const params = new URLSearchParams();
+      if (ref?.sheet) params.set("sheet", ref.sheet);
+      if (ref?.rowNumber) params.set("row", String(ref.rowNumber));
+      if (ref?.sectionNumber) params.set("section", String(ref.sectionNumber));
+      const response = await fetch(`/api/files/${id}?${params}`, { signal: controller.signal });
       const payload = await response.json() as { source?: Source; error?: string };
       if (!response.ok || !payload.source) throw new Error(payload.error || "پیش‌نمایش در دسترس نیست.");
-      setPreviewSource(payload.source);
-    } catch (error) { setNotice(error instanceof Error ? error.message : "پیش‌نمایش در دسترس نیست."); }
-    finally { setPreviewLoading(false); }
+      if (!controller.signal.aborted) setPreviewSource(payload.source);
+    } catch (error) { if (!controller.signal.aborted) setNotice(error instanceof Error ? error.message : "پیش‌نمایش در دسترس نیست."); }
+    finally { if (!controller.signal.aborted) setPreviewLoading(false); }
   }
 
   async function removeSource(id: string) {
@@ -98,14 +124,17 @@ export function AppShell() {
     } catch (error) { setNotice(error instanceof Error ? error.message : "حذف فایل انجام نشد."); }
   }
 
-  const statusMessage = modelStatus?.provider === "openai-compatible"
+  const configuredStatus = modelStatus?.provider === "openai-compatible"
     ? modelStatus.available ? "مدل ابری پیکربندی‌شده" : "مدل ابری پیکربندی نشده"
     : modelStatus?.available ? `${modelStatus.model} آماده` : "تحلیل پایه فعال";
+  const statusMessage = connection ? (connection.ok ? "مدل پاسخ داد" : "خطا در پاسخ مدل") : modelStatus ? configuredStatus : "در حال بررسی مدل";
 
-  return <div className="app-frame" onDragEnter={(event) => { event.preventDefault(); setDragging(true); }} onDragOver={(event) => event.preventDefault()} onDragLeave={(event) => { if (event.currentTarget === event.target) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); void uploadFiles(event.dataTransfer.files); }}>
-    <div className="sidebar">
+  return <div className="app-frame" onDragEnter={(event) => { if (event.dataTransfer.types.includes("Files")) { event.preventDefault(); setDragging(true); } }} onDragOver={(event) => event.preventDefault()} onDragLeave={(event) => { if (event.currentTarget === event.target) setDragging(false); }} onDrop={(event) => { event.preventDefault(); setDragging(false); void uploadFiles(event.dataTransfer.files); }}>
+    {sourcesOpen && <button className="sources-backdrop" aria-label="بستن منابع" onClick={() => setSourcesOpen(false)} />}
+    <aside className={`sidebar ${sourcesOpen ? "drawer-open" : ""}`} aria-label="منابع تحلیل">
+      <button className="drawer-close" onClick={() => setSourcesOpen(false)} aria-label="بستن منابع"><X size={18}/></button>
       <div className="brand-row"><div className="brand-mark"><Layers3 size={20} /></div><div className="brand-name"><strong>داده‌یار</strong><span>دستیار تحلیل فایل</span></div><span className="local-label"><i /> محلی</span></div>
-      <button className="new-chat-button" onClick={() => window.location.reload()}><Sparkles size={16} /><span>گفت‌وگوی تازه</span><kbd>⌘ K</kbd></button>
+      <button className="new-chat-button" onClick={() => { setThread(n => n + 1); setSourcesOpen(false); }}><Sparkles size={16} /><span>گفت‌وگوی تازه</span><kbd>⌘ K</kbd></button>
       <div className="sidebar-section-head"><span>منابع داده</span><button onClick={() => inputRef.current?.click()} aria-label="افزودن منبع"><FilePlus2 size={16} /></button></div>
       <div className={`upload-drop ${dragging ? "drag-over" : ""} ${uploading ? "is-uploading" : ""}`} onClick={() => !uploading && inputRef.current?.click()}>
         <input ref={inputRef} type="file" multiple accept=".xlsx,.xlsm,.csv,.tsv,.json,.jsonl,.ndjson,.pdf,.docx,.txt,.md,.log,.png,.jpg,.jpeg,.webp" onChange={(event) => event.target.files && void uploadFiles(event.target.files)} />
@@ -122,14 +151,14 @@ export function AppShell() {
       <div className="sidebar-bottom">
         <div className="storage-card"><div className="storage-icon"><HardDrive size={16} /></div><div><strong>ذخیره‌سازی این دستگاه</strong><small>داده‌های استخراج‌شده در پروژه ذخیره می‌شوند</small></div><Check size={14} /></div>
         <button className="settings-toggle" onClick={() => setShowSettings((current) => !current)}><Activity size={15} /><span>وضعیت اتصال هوش مصنوعی</span><ChevronDown size={14} className={showSettings ? "rotate" : ""} /></button>
-        {showSettings && <div className="settings-panel"><b>{modelStatus?.provider === "ollama" ? "Ollama محلی" : modelStatus?.provider === "openai-compatible" ? "سرویس سازگار با OpenAI" : "مدل زبانی"}</b><p>{modelStatus?.message ?? "وضعیت اتصال در حال بررسی است."}</p><small>تنظیم از طریق متغیرهای فایل <code>.env.local</code></small></div>}
+        {showSettings && <div className="settings-panel"><b>{modelStatus?.provider === "ollama" ? "Ollama محلی" : modelStatus?.provider === "openai-compatible" ? "سرویس سازگار با OpenAI" : "مدل زبانی"}</b><p>{connection?.message ?? modelStatus?.message ?? "وضعیت اتصال در حال بررسی است."}</p><small>{modelStatus?.provider === "ollama" ? <>مدل محلی <bdi>{modelStatus.model}</bdi></> : <>تنظیم از طریق فایل <code>.env.local</code></>}</small></div>}
       </div>
-    </div>
+    </aside>
 
-    <ChatWorkspace sources={sources} selectedIds={selectedIds} statusMessage={statusMessage} cloudModel={modelStatus?.provider === "openai-compatible" && modelStatus.available} onUploadClick={() => inputRef.current?.click()} onCitation={(id) => void preview(id)} />
+    <ChatWorkspace key={thread} onSources={() => setSourcesOpen(true)} sources={sources} selectedIds={selectedIds} statusMessage={statusMessage} modelReady={connection?.ok ?? (modelStatus?.provider === "ollama" && modelStatus.available)} modelIssue={connection && !connection.ok ? connection.message : ""} onModelOutcome={setConnection} cloudModel={modelStatus ? modelStatus.provider === "openai-compatible" : null} onUploadClick={() => inputRef.current?.click()} onCitation={ref => void preview(ref.sourceId, ref)} />
     {uploadErrors.length > 0 && <div className="upload-errors" role="alert"><strong>این فایل‌ها آمادهٔ تحلیل نشدند</strong>{uploadErrors.map((error, index) => <p key={index}>{error}</p>)}<button onClick={() => setUploadErrors([])}>بستن</button></div>}
     {notice && <div className="toast"><span><Check size={15} /></span>{notice}<button onClick={() => setNotice("")} aria-label="بستن"><X size={15} /></button></div>}
-    {(previewSource || previewLoading) && <SourcePreview source={previewSource} loading={previewLoading} onClose={() => { setPreviewSource(null); setPreviewLoading(false); }} />}
+    {(previewSource || previewLoading) && <SourcePreview target={target} source={previewSource} loading={previewLoading} onClose={() => { previewController.current?.abort(); setPreviewSource(null); setPreviewLoading(false); }} />}
     {dragging && <div className="global-drop-indicator"><div><ArrowDownToLine size={28} /><strong>فایل‌ها را رها کنید</strong><small>داده‌یار آن‌ها را برای تحلیل آماده می‌کند</small></div></div>}
   </div>;
 }

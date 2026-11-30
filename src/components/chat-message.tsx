@@ -3,8 +3,10 @@
 import { Bot, ChevronDown, FileText, Sparkles, UserRound } from "lucide-react";
 import { SeatAnalysis } from "./seat-analysis";
 import type { SeatMappings, SeatReport } from "@/types/seating";
-import { useState } from "react";
+import { AnswerText } from "./answer-text";
+import { useRef, useState } from "react";
 import type { ChatMessage as ChatMessageType } from "@/types/app";
+import type { Citation } from "@/server/storage/types";
 import type { AnalysisReport } from "@/types/analysis";
 import { AnalysisEvidence } from "./analysis-evidence";
 
@@ -12,7 +14,7 @@ interface MessageProps {
   message: ChatMessageType;
   busy: boolean;
   onSeatApply: (mappings: SeatMappings) => void;
-  onCitation: (sourceId: string) => void;
+  onCitation: (citation: Citation) => void;
 }
 
 function cellText(value: unknown) {
@@ -116,20 +118,24 @@ function ResultView({ result }: { result: unknown }) {
 }
 
 export function ChatMessage({ message, onCitation, busy, onSeatApply }: MessageProps) {
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [showDetails, setShowDetails] = useState(false);
   const response = message.response;
   return <article className={`message ${message.role}`}>
     <div className={`message-avatar ${message.role}`}>{message.role === "assistant" ? <Bot size={17} /> : <UserRound size={17} />}</div>
-    <div className="message-body">
+    <div className="message-body" ref={bodyRef}>
       <div className="message-author">{message.role === "assistant" ? "داده‌یار" : "شما"}<span>{message.role === "assistant" && <Sparkles size={12} />}{message.role === "assistant" ? "پاسخ مستند" : ""}</span></div>
-      <p className="message-content">{message.content}</p>
+      {message.role === "user" ? <p className="message-content">{message.content}</p> : <AnswerText text={message.content} onEvidence={id => {
+        const proof = bodyRef.current?.querySelector<HTMLDetailsElement>(`details[data-evidence="${id}"]`);
+        if (proof) { proof.open = true; proof.scrollIntoView({ block: "nearest" }); }
+      }}/>}
       {response && <>
         {response.plan?.intent === "seat_release"
-          ? <SeatAnalysis report={response.result as SeatReport} busy={busy} onApply={onSeatApply} />
-          : response.plan?.intent === "analysis" ? <AnalysisEvidence report={response.result as AnalysisReport} />
+          ? <SeatAnalysis report={response.result as SeatReport} busy={busy} onApply={onSeatApply} onCitation={onCitation} />
+          : response.plan?.intent === "analysis" ? <AnalysisEvidence report={response.result as AnalysisReport} onCitation={onCitation} />
           : !["table_answer", "summarize", "assistant_info"].includes(response.plan?.intent ?? "") && <ResultView result={response.result} />}
         {response.note && response.answer !== response.note && <p className="message-note">{response.note}</p>}
-        {!!response.citations.length && <div className="citation-list"><span>منابع</span>{response.citations.slice(0, 6).map((citation, index) => <button key={`${citation.sourceId}-${citation.rowNumber}-${index}`} onClick={() => onCitation(citation.sourceId)}>
+        {!!response.citations.length && <div className="citation-list"><span>منابع</span>{response.citations.slice(0, 6).map((citation, index) => <button key={`${citation.sourceId}-${citation.rowNumber}-${index}`} onClick={() => onCitation(citation)}>
           <FileText size={13} />{citation.sourceName}{citation.sheet ? ` · ${citation.sheet}` : ""}{citation.rowNumber ? ` · ردیف ${citation.rowNumber.toLocaleString("fa-IR")}` : ""}{citation.sectionNumber ? ` · بخش ${citation.sectionNumber.toLocaleString("fa-IR")}` : ""}{citation.matchedRows ? ` · ${citation.matchedRows.toLocaleString("fa-IR")} ردیف` : ""}
         </button>)}</div>}
         <div className="response-meta">

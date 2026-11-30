@@ -4,17 +4,12 @@ import { cellText, exactColumn, isEmpty, normalizeText, numberValue } from "../v
 import { requireDataset, type Dataset } from "./datasets";
 import { runQuery } from "./query";
 import { toolSchema, type ToolCall } from "./schema";
-
-export function documentChunks(source: SourceFile) {
-  const sections = source.sections?.length ? source.sections : [{ text: source.text ?? "", label: "متن" }];
-  const chunks: Array<{ number: number; text: string; page?: number; label?: string }> = [];
-  for (const section of sections) {
-    for (let start = 0; start < section.text.length; start += 1400) {
-      chunks.push({ number: chunks.length + 1, text: section.text.slice(start, start + 1400), page: section.page, label: section.label });
-    }
-  }
-  return chunks;
-}
+import { rankPassages } from "../document-search";
+import { documentChunks } from "./execute-documents";
+import { selectedGraph } from "../../graph/store";
+import { graphView } from "../../graph/read";
+import { graphEvidence } from "../../graph/evidence";
+export { documentChunks } from "./execute-documents";
 
 function profile(call: Extract<ToolCall, { type: "profile" }>, datasets: Map<string, Dataset>, id: string): EvidenceResult {
   const items = [...new Set(call.datasetIds)].map(key => requireDataset(datasets, key));
@@ -96,6 +91,9 @@ function compare(call: Extract<ToolCall, { type: "compare" }>, datasets: Map<str
 
 export function executeTool(input: unknown, datasets: Map<string, Dataset>, sources: SourceFile[], id: string): EvidenceResult {
   const call = toolSchema.parse(input);
+  if (call.type === "graph_lookup") {
+    return graphEvidence(sources, graphView(selectedGraph(sources), { search: call.search, depth: 3 }), id);
+  }
   if (call.type === "query") return runQuery(call, datasets, id);
   if (call.type === "profile") return profile(call, datasets, id);
   if (call.type === "compare") return compare(call, datasets, id);
@@ -106,10 +104,8 @@ export function executeTool(input: unknown, datasets: Map<string, Dataset>, sour
     return source;
   });
   const chunks = documents.flatMap(source => documentChunks(source).map(chunk => ({ ...chunk, source })));
-  const terms = call.type === "search_documents" ? [...new Set(normalizeText(call.query).split(/[^\p{L}\p{N}]+/u).filter(word => word.length >= 2 && !["از", "به", "در", "که", "این", "چه", "را", "با"].includes(word)))] : [];
   const chosen = call.type === "read_document" ? chunks.slice(call.start - 1, call.start - 1 + call.count)
-    : chunks.map(chunk => ({ chunk, score: terms.reduce((sum, term) => sum + (normalizeText(chunk.text).includes(term) ? 1 : 0), 0) }))
-      .filter(item => item.score > 0).sort((a, b) => b.score - a.score).slice(0, call.limit).map(item => item.chunk);
+    : rankPassages(chunks, call.query, call.limit);
   const complete = documents.every(source => source.extraction?.complete ?? !(source.warnings ?? []).some(w => /بریده|استخراج نشد/.test(w)));
   return { id, tool: call.type, description: documents.map(source => source.name).join("، "),
     data: { totalChunks: chunks.length, chunks: chosen.map(chunk => ({ sourceId: chunk.source.id, file: chunk.source.name, section: chunk.number, page: chunk.page, label: chunk.label, text: chunk.text })),

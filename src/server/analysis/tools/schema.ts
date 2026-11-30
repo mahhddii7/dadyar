@@ -1,4 +1,4 @@
-import { z } from "zod";
+import { z } from "zod/v4";
 
 const name = z.string().min(1).max(1000);
 const scalar = z.union([z.string().max(2000), z.number().finite(), z.boolean(), z.null()]);
@@ -29,6 +29,7 @@ const query = z.object({
 }).strict();
 export const toolSchema = z.discriminatedUnion("type", [
   query,
+  z.object({ type: z.literal("graph_lookup"), search: z.string().trim().min(1).max(200) }).strict(),
   z.object({ type: z.literal("profile"), datasetIds: z.array(name).min(1).max(30), columns: z.array(name).max(20).optional() }).strict(),
   z.object({ type: z.literal("search_documents"), sourceIds: z.array(name).min(1).max(30), query: z.string().min(1).max(2000), limit: z.number().int().min(1).max(12).default(8) }).strict(),
   z.object({ type: z.literal("read_document"), sourceId: name, start: z.number().int().min(1).default(1), count: z.number().int().min(1).max(12).default(8) }).strict(),
@@ -39,6 +40,7 @@ export const actionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("answer"), answer: z.string().min(1).max(12000), evidenceIds: z.array(z.string()).min(1).max(40) }).strict(),
   z.object({ type: z.literal("clarify"), question: z.string().min(1).max(2000) }).strict(),
 ]);
+export const actionFormat = z.toJSONSchema(actionSchema, { target: "draft-7", io: "input" });
 export type ToolCall = z.infer<typeof toolSchema>;
 export type Query = Extract<ToolCall, { type: "query" }>;
 export type Filter = z.infer<typeof filterSchema>;

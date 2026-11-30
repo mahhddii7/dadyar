@@ -100,6 +100,8 @@ export async function deleteSource(id: string) {
   return serializeMutation(async () => {
     const index = await readIndex();
     if (!index.some((item) => item.id === id)) return false;
+    const { removeGraphSource } = await import("../graph/store");
+    removeGraphSource(id);
     const paths = [path.join(sourcesDir, `${id}.json`), ...(index.find(source => source.id === id)?.hasOriginal ? [path.join(originalsDir, id)] : [])];
     for (const file of paths) {
       try { await unlink(file); }

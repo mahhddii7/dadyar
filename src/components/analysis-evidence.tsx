@@ -1,4 +1,5 @@
 "use client";
+import type { Citation } from "@/server/storage/types";
 import type { AnalysisReport } from "@/types/analysis";
 
 function renderCell(value: unknown) {
@@ -18,16 +19,17 @@ function ComparisonView({ data }: { data: unknown }) {
     {(result.examples as Array<{ key: string; changes: Array<{ column: string; left: unknown; right: unknown }> }>).map(item => <p key={item.key}><b>{item.key}: </b>{item.changes.map(change => `${change.column}: ${renderCell(change.left)} ← ${renderCell(change.right)}`).join("؛ ")}</p>)}</>;
 }
 
-export function AnalysisEvidence({ report }: { report: AnalysisReport }) {
+export function AnalysisEvidence({ report, onCitation }: { report: AnalysisReport; onCitation: (ref: Citation) => void }) {
   return <div className="analysis-evidence">
     {report.status === "model_error" && <p className="warning-banner">تحلیل سؤال تکمیل نشد؛ موارد زیر فقط یافته‌های محاسبه‌شدهٔ موجودند.</p>}
     {report.status === "limited" && <p className="warning-banner">پوشش شواهد محدود است؛ جزئیات هر منبع را در ادامه بررسی کنید.</p>}
     {!!report.unreviewedSources?.length && <p className="warning-banner">این منابع در شواهد این پاسخ بررسی نشده‌اند: {report.unreviewedSources.join("، ")}</p>}
-    {report.evidence.map(item => <details key={item.id} className="evidence-detail">
+    {report.evidence.map(item => <details key={item.id} data-evidence={item.id} className="evidence-detail">
       <summary><b>[{item.id}]</b> {item.description}</summary>
       <p className="evidence-coverage">{item.coverage.scannedRows > 0 ? `${item.coverage.scannedRows.toLocaleString("fa-IR")} ردیف ورودی بررسی شد · ` : ""}{item.coverage.returnedRows.toLocaleString("fa-IR")} مورد از {item.coverage.totalResultRows.toLocaleString("fa-IR")} نتیجه نمایش داده شده است.{!item.coverage.completeInput ? " دادهٔ ورودی کامل استخراج نشده است." : ""}</p>
       {item.warnings.map((warning, index) => <p className="warning-banner" key={index}>{warning}</p>)}
       {item.tool === "query" ? <div className="table-wrap"><table><thead><tr>{(item.data as { columns: string[] }).columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{(item.data as { rows: Record<string, unknown>[] }).rows.map((row, index) => <tr key={index}>{(item.data as { columns: string[] }).columns.map(column => <td key={column}>{renderCell(row[column])}</td>)}</tr>)}</tbody></table></div>
+        : item.tool === "graph_lookup" ? (item.data as { paths: Array<{from: string; relation: string; to: string; sources: Citation[]}> }).paths.map((p, i) => <div className="graph-proof" key={i}><b>{p.from}</b><span>{p.relation}</span><b>{p.to}</b>{p.sources.map(c => <button key={c.sourceId + c.sheet} onClick={() => onCitation(c)}>{c.sourceName} · ردیف {renderCell(c.rowNumber)}</button>)}</div>)
         : item.tool.includes("document") ? (item.data as { chunks: Array<{ file: string; section: number; page?: number; text: string }> }).chunks.map((chunk, i) => <blockquote key={i}><small>{chunk.file} · بخش {chunk.section}{chunk.page ? ` · صفحه ${chunk.page}` : ""}</small><p>{chunk.text}</p></blockquote>)
         : item.tool === "profile" ? <ProfileView data={item.data} /> : item.tool === "compare" ? <ComparisonView data={item.data} /> : null}
     </details>)}

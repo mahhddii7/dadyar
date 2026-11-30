@@ -1,5 +1,6 @@
 import "server-only";
 import { fetchModel, ProviderFailure } from "./http";
+import { defaultLocalModel, fitLocalMessages, localContextSize } from "./local";
 
 export interface ModelStatus {
   provider: "ollama" | "openai-compatible" | "none";
@@ -38,8 +39,8 @@ export async function getModelStatus(): Promise<ModelStatus> {
     const response = await fetch(`${baseUrl}/api/tags`, { signal: AbortSignal.timeout(1800), cache: "no-store" });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     const payload = await response.json() as { models?: Array<{ name: string }> };
-    const model = process.env.OLLAMA_MODEL || "qwen3.5:9b";
-    const installed = payload.models?.some((item) => item.name === model || item.name.startsWith(`${model.split(":")[0]}:`)) ?? false;
+    const model = process.env.OLLAMA_MODEL?.trim() || defaultLocalModel;
+    const installed = payload.models?.some((item) => item.name === model || (!model.includes(":") && item.name === model + ":latest")) ?? false;
     return {
       provider,
       model,
@@ -47,7 +48,7 @@ export async function getModelStatus(): Promise<ModelStatus> {
       message: installed ? `مدل محلی ${model} آماده است.` : `Ollama در دسترس است، اما مدل ${model} نصب نشده؛ آن را دریافت کنید یا نام مدل را در تنظیمات تغییر دهید.`,
     };
   } catch {
-    return { provider, model: process.env.OLLAMA_MODEL || "qwen3.5:9b", available: false, message: "Ollama پیدا نشد؛ تحلیل عددی پایه کار می‌کند و برای پرسش‌های متنی باید Ollama را اجرا کنید." };
+    return { provider, model: process.env.OLLAMA_MODEL || defaultLocalModel, available: false, message: "Ollama پیدا نشد؛ تحلیل عددی پایه کار می‌کند و برای پرسش‌های متنی باید Ollama را اجرا کنید." };
   }
 }
 
@@ -62,9 +63,9 @@ export function modelErrorMessage(error: unknown) {
   return "پاسخ سرویس مدل قابل خواندن نبود.";
 }
 
-export async function requestModel(messages: ChatMessage[], jsonMode = false, parentSignal?: AbortSignal): Promise<string> {
-  const signal = AbortSignal.any([AbortSignal.timeout(60_000), ...(parentSignal ? [parentSignal] : [])]);
+export async function requestModel(messages: ChatMessage[], jsonMode = false, parentSignal?: AbortSignal, format?: object): Promise<string> {
   const provider = providerName();
+  const signal = AbortSignal.any([AbortSignal.timeout(provider === "ollama" && jsonMode ? 120_000 : 60_000), ...(parentSignal ? [parentSignal] : [])]);
   if (provider === "none") throw new ProviderFailure("مدل زبانی غیرفعال است.");
   if (provider === "openai-compatible") {
     if (!process.env.AI_API_KEY) throw new ProviderFailure("AI_API_KEY تنظیم نشده است.");
@@ -88,15 +89,16 @@ export async function requestModel(messages: ChatMessage[], jsonMode = false, pa
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      model: process.env.OLLAMA_MODEL || "qwen3.5:9b",
-      messages,
+      model: process.env.OLLAMA_MODEL || defaultLocalModel,
+      messages: jsonMode ? fitLocalMessages(messages) : messages,
       stream: false,
-      ...(jsonMode ? { format: "json" } : {}),
-      options: { temperature: 0.1 },
+      ...(jsonMode ? { format: format ?? "json" } : {}),
+      options: { temperature: 0.1, num_ctx: localContextSize(), num_predict: jsonMode ? 1024 : 64 },
     }),
     signal,
   });
-  const payload = await response.json() as { message?: { content?: string } };
+  const payload = await response.json() as { message?: { content?: string }; done_reason?: string };
+  if (payload.done_reason === "length") throw new ProviderFailure("پاسخ مدل به سقف خروجی رسید. دامنهٔ سؤال را محدودتر کنید.");
   if (!payload.message?.content) throw new ProviderFailure("مدل پاسخی برنگرداند.");
   return payload.message.content;
 }

@@ -183,7 +183,12 @@ export function runQuery(query: Query, datasets: Map<string, Dataset>, id: strin
   if (allRows.length > 200_000) throw new Error("نتیجهٔ میانی بیش از سقف ۲۰۰ هزار ردیف است؛ محدودهٔ سؤال را کوچک‌تر کنید.");
   datasets.set(id, { ...input, id, label: `نتیجهٔ ${id}`, columns: outputColumns, rows: allRows });
   const output = allRows.slice(0, query.limit);
+  const rowRefs = output.slice(0, 8).flatMap(row => {
+    const parent = datasets.get(String(row.__dataset));
+    const source = parent?.citations.find(c => c.sheet === row.__sheet);
+    return source && row.__row && parent?.citations.length === 1 ? [{ sourceId: source.sourceId, sourceName: source.sourceName, sheet: source.sheet, rowNumber: Number(row.__row) }] : [];
+  });
   return { id, tool: "query", description: input.label, data: { rows: output, columns: outputColumns, audit: audits, reusableDatasetId: id },
-    citations: input.citations, warnings,
+    citations: [...rowRefs, ...input.citations], warnings,
     coverage: { scannedRows, matchedRows, returnedRows: output.length, totalResultRows: allRows.length, completeInput: input.complete, limitedOutput: allRows.length > output.length } };
 }
