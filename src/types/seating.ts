@@ -11,6 +11,7 @@ export interface SeatSource {
   name: string;
   columns: string[];
   mapping: SeatMapping;
+  role: "seat_inventory" | "people_roster" | "building_lookup" | "supporting" | "capacity";
 }
 export interface SeatStep {
   place: string;
