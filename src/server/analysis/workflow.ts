@@ -102,7 +102,9 @@ export async function analyzeFiles(question: string, sources: SourceFile[], hist
   try {
     while (steps < maxSteps) {
       if (messages.reduce((sum, message) => sum + message.content.length, 0) > 140_000) throw new Error("شواهد از ظرفیت این نوبت بیشتر شد؛ سؤال را به بخش یا فایل مشخص محدود کنید.");
-      // Count the request before awaiting it so failed provider calls are counted too.\n      steps++;\n      const content = await requestModel(messages, true, controller);
+      // Count the request before awaiting it so failed provider calls are counted too.
+      steps++;
+      const content = await requestModel(messages, true, controller);
       usedModel = true;
       messages.push({ role: "assistant", content });
       try {
@@ -139,7 +141,8 @@ export async function analyzeFiles(question: string, sources: SourceFile[], hist
     modelIssue = "تحلیل در سقف مراحل تکمیل نشد؛ یافته‌های محاسبه‌شده و محدودیت نمایش داده شدند.";
   } catch (error) {
     if (signal?.aborted) return { answer: "تحلیل متوقف شد.", result: report("limited"), usedModel };
-    const detail = error instanceof Error && /ظرفیت این نوبت/.test(error.message) ? error.message : modelErrorMessage(error);\n    modelIssue = steps > 0 ? `${detail} (فراخوانی مدل ${steps} از سقف ${maxSteps})` : detail;
+    const detail = error instanceof Error && /ظرفیت این نوبت/.test(error.message) ? error.message : modelErrorMessage(error);
+    modelIssue = steps > 0 ? `${detail} (فراخوانی مدل ${steps} از سقف ${maxSteps})` : detail;
   }
   if (!evidence.length && datasets.size) {
     const ids = [...datasets.keys()];
