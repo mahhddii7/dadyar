@@ -86,7 +86,9 @@ export async function analyzeFiles(question: string, sources: SourceFile[], hist
       sourceWarnings: sources.flatMap(s => (s.warnings ?? []).map(warning => ({ file: s.name, warning }))),
     }),
   }];
-  const maxSteps = Math.min(10, Math.max(2, Number(process.env.AI_MAX_STEPS) || 7));
+  // Bound upstream API usage per user question. A tool round may itself contain
+  // several local computations, so four model calls are enough for most analyses.
+  const maxSteps = Math.min(4, Math.max(2, Number(process.env.AI_MAX_STEPS) || 4));
   const controller = AbortSignal.any([AbortSignal.timeout(180_000), ...(signal ? [signal] : [])]);
   let usedModel = false, steps = 0, modelIssue: string | undefined;
   const report = (status: AnalysisReport["status"]): AnalysisReport => {
@@ -98,9 +100,9 @@ export async function analyzeFiles(question: string, sources: SourceFile[], hist
     return { type: "analysis_report", status: status === "answered" && unreviewedSources.length ? "limited" : status, evidence, steps, unreviewedSources };
   };
   try {
-    for (; steps < maxSteps; steps++) {
+    while (steps < maxSteps) {
       if (messages.reduce((sum, message) => sum + message.content.length, 0) > 140_000) throw new Error("شواهد از ظرفیت این نوبت بیشتر شد؛ سؤال را به بخش یا فایل مشخص محدود کنید.");
-      const content = await requestModel(messages, true, controller);
+      // Count the request before awaiting it so failed provider calls are counted too.\n      steps++;\n      const content = await requestModel(messages, true, controller);
       usedModel = true;
       messages.push({ role: "assistant", content });
       try {
@@ -128,7 +130,7 @@ export async function analyzeFiles(question: string, sources: SourceFile[], hist
             return { call, error: error instanceof Error ? error.message : "اجرای ابزار انجام نشد." };
           }
         });
-        messages.push({ role: "user", content: JSON.stringify({ toolResults: observations, remainingSteps: maxSteps - steps - 1 }) });
+        messages.push({ role: "user", content: JSON.stringify({ toolResults: observations, remainingSteps: maxSteps - steps }) });
       } catch (error) {
         const problem = error instanceof z.ZodError ? "ساختار اقدام معتبر نیست؛ دقیقاً از قرارداد ابزارها استفاده کن." : error instanceof Error ? error.message : "پاسخ معتبر نیست.";
         messages.push({ role: "user", content: JSON.stringify({ validationError: problem, instruction: "Correct the request or ask a specific clarification. Do not invent evidence." }) });
@@ -137,7 +139,7 @@ export async function analyzeFiles(question: string, sources: SourceFile[], hist
     modelIssue = "تحلیل در سقف مراحل تکمیل نشد؛ یافته‌های محاسبه‌شده و محدودیت نمایش داده شدند.";
   } catch (error) {
     if (signal?.aborted) return { answer: "تحلیل متوقف شد.", result: report("limited"), usedModel };
-    modelIssue = error instanceof Error && /ظرفیت این نوبت/.test(error.message) ? error.message : modelErrorMessage(error);
+    const detail = error instanceof Error && /ظرفیت این نوبت/.test(error.message) ? error.message : modelErrorMessage(error);\n    modelIssue = steps > 0 ? `${detail} (فراخوانی مدل ${steps} از سقف ${maxSteps})` : detail;
   }
   if (!evidence.length && datasets.size) {
     const ids = [...datasets.keys()];
