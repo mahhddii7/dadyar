@@ -11,6 +11,12 @@ function ProfileView({ data }: { data: unknown }) {
   return <>{files.map((file, index) => <section key={index}><p><b>{file.file}</b> · {renderCell(file.rows)} ردیف</p><div className="table-wrap"><table><thead><tr><th>ستون</th><th>خالی</th><th>مقدار یکتا</th><th>کمترین</th><th>بیشترین</th><th>میانگین</th><th>مقادیر پرتکرار</th></tr></thead><tbody>{file.statistics.map(stat => <tr key={stat.column}><td>{stat.column}</td><td>{renderCell(stat.missing)}</td><td>{renderCell(stat.distinct)}</td><td>{renderCell(stat.numeric?.min)}</td><td>{renderCell(stat.numeric?.max)}</td><td>{renderCell(stat.numeric?.average)}</td><td>{stat.top?.map(entry => `${entry.value}: ${renderCell(entry.count)}`).join("؛ ") || "—"}</td></tr>)}</tbody></table></div></section>)}</>;
 }
 
+function SchemaView({ data }: { data: unknown }) {
+  const result = data as { datasets: Array<{ file: string; rows: number; columns: string[]; complete: boolean }> };
+  return <>{result.datasets.map((dataset, index) => <section key={index}><p><b>{dataset.file}</b> · {renderCell(dataset.rows)} ردیف{!dataset.complete ? " · استخراج ناقص" : ""}</p>
+    <p>{dataset.columns.length ? dataset.columns.map((column, columnIndex) => <span key={columnIndex}>{columnIndex > 0 ? "، " : ""}{column}</span>) : "سرآیند ستونی شناسایی نشد"}</p></section>)}</>;
+}
+
 function ComparisonView({ data }: { data: unknown }) {
   const result = data as Record<string, unknown>;
   const labels = { same: "کلید با مقدار یکسان", different: "کلید دارای اختلاف", onlyLeft: "فقط در فایل اول", onlyRight: "فقط در فایل دوم", ambiguousKeys: "کلید تکراری مبهم", emptyKeysLeft: "کلید خالی فایل اول", emptyKeysRight: "کلید خالی فایل دوم" };
@@ -31,6 +37,7 @@ export function AnalysisEvidence({ report, onCitation }: { report: AnalysisRepor
       {item.tool === "query" ? <div className="table-wrap"><table><thead><tr>{(item.data as { columns: string[] }).columns.map(column => <th key={column}>{column}</th>)}</tr></thead><tbody>{(item.data as { rows: Record<string, unknown>[] }).rows.map((row, index) => <tr key={index}>{(item.data as { columns: string[] }).columns.map(column => <td key={column}>{renderCell(row[column])}</td>)}</tr>)}</tbody></table></div>
         : item.tool === "graph_lookup" ? (item.data as { paths: Array<{from: string; relation: string; to: string; sources: Citation[]}> }).paths.map((p, i) => <div className="graph-proof" key={i}><b>{p.from}</b><span>{p.relation}</span><b>{p.to}</b>{p.sources.map(c => <button key={c.sourceId + c.sheet} onClick={() => onCitation(c)}>{c.sourceName} · ردیف {renderCell(c.rowNumber)}</button>)}</div>)
         : item.tool.includes("document") ? (item.data as { chunks: Array<{ file: string; section: number; page?: number; text: string }> }).chunks.map((chunk, i) => <blockquote key={i}><small>{chunk.file} · بخش {chunk.section}{chunk.page ? ` · صفحه ${chunk.page}` : ""}</small><p>{chunk.text}</p></blockquote>)
+        : item.tool === "schema" ? <SchemaView data={item.data} />
         : item.tool === "profile" ? <ProfileView data={item.data} /> : item.tool === "compare" ? <ComparisonView data={item.data} /> : null}
     </details>)}
   </div>;

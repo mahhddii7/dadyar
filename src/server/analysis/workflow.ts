@@ -99,6 +99,13 @@ export function evidenceFallback(evidence: EvidenceResult[], reason?: string) {
   return `${reason ? `پاسخ تحلیلی به این سؤال تکمیل نشد. ${reason}\n` : "برای نتیجه‌گیری بیشتر، سؤال را به یک شاخص یا بخش مشخص محدود کنید.\n"}${lines.length ? `یافته‌های محاسبه‌شدهٔ موجود:\n${lines.join("\n")}` : ""}`.trim();
 }
 
+export function isSchemaQuestion(question: string) {
+  const q = normalizeText(question).toLowerCase();
+  const asksForColumns = /(?:ستون|فیلد|ساختار|column|schema)/iu.test(q);
+  const asksToShow = /(?:بگو|بده|لیست|فهرست|نام|چی|چه|کدام|نمایش|مشخص|list|show|what|which)/iu.test(q);
+  return asksForColumns && asksToShow;
+}
+
 export async function analyzeFiles(question: string, sources: SourceFile[], history: ChatMessage[] = [], signal?: AbortSignal, focus?: string) {
   const datasets = createDatasets(sources);
   const initialTables = [...datasets.values()];
@@ -122,6 +129,28 @@ export async function analyzeFiles(question: string, sources: SourceFile[], hist
     ];
     return { type: "analysis_report", status: status === "answered" && unreviewedSources.length ? "limited" : status, evidence, steps, unreviewedSources };
   };
+  if (!focus && isSchemaQuestion(question)) {
+    const tables = [...datasets.values()];
+    if (tables.length) {
+      const rows = tables.reduce((sum, table) => sum + table.rows.length, 0);
+      const completeInput = tables.every(table => table.complete);
+      const item: EvidenceResult = {
+        id: "R1",
+        tool: "schema",
+        description: "ستون‌ها و ساختار جدول‌های انتخاب‌شده",
+        data: { datasets: tables.map(table => ({ file: table.label, rows: table.rows.length, columns: table.columns, complete: table.complete })) },
+        citations: tables.flatMap(table => table.citations),
+        coverage: { scannedRows: rows, matchedRows: rows, returnedRows: tables.length, totalResultRows: tables.length, completeInput, limitedOutput: false },
+        warnings: completeInput ? [] : ["حداقل یک جدول ناقص استخراج شده است؛ فهرست ستون‌ها فقط ساختار بخش استخراج‌شده را نشان می‌دهد."],
+      };
+      evidence.push(item);
+      const details = tables.map(table =>
+        `**«${table.label}»** — ${table.rows.length.toLocaleString("fa-IR")} ردیف؛ ستون‌ها: ${table.columns.length ? table.columns.map(column => `«${column}»`).join("، ") : "سرآیند ستونی شناسایی نشد"}.`
+      ).join("\n");
+      const answer = `${details} [R1]`;
+      return { answer, result: report(completeInput ? "answered" : "limited"), usedModel };
+    }
+  }
   const location = !focus && personLocation(question, sources);
   if (location) {
     evidence.push(location.finding);

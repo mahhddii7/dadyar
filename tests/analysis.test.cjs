@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const {parseDelimited,parseJson,decodeText,assertRows,completeText,uniqueHeaders}=require('../src/server/ingestion/tabular.ts');
 const {createDatasets}=require('../src/server/analysis/tools/datasets.ts');
 const {executeTool,documentChunks}=require('../src/server/analysis/tools/execute.ts');
-const {validateAnswer,parseAction}=require('../src/server/analysis/workflow.ts');
+const {validateAnswer,parseAction,isSchemaQuestion}=require('../src/server/analysis/workflow.ts');
 const {dateValue}=require('../src/server/analysis/dates.ts');
 const {numberValue}=require('../src/server/analysis/values.ts');
 const {assistantInfo}=require('../src/server/analysis/assistant-info.ts');
@@ -13,6 +13,12 @@ function source(id, data) {return {id,name:id+'.csv',size:1,mimeType:'text/csv',
 function setup(rows, columns=Object.keys(rows[0]||{})){const s=source('a',{kind:'table',rows,columns,extraction:{complete:true,method:'test'}});return {sources:[s], datasets:createDatasets([s])};}
 function query(ctx, args, id='R1'){return executeTool({type:'query',datasetIds:[...ctx.datasets.keys()].slice(0,1),...args},ctx.datasets,ctx.sources,id);}
 
+test('schema questions are recognized without routing ordinary numeric column analysis',()=>{
+ assert.equal(isSchemaQuestion('ستون های فایل را بگو'),true);
+ assert.equal(isSchemaQuestion('چه ستون‌هایی در فایل هست؟'),true);
+ assert.equal(isSchemaQuestion('What columns does this file have?'),true);
+ assert.equal(isSchemaQuestion('ستون مبلغ را جمع بزن'),false);
+});
 test('CSV preserves quoted delimiters, multiline cells and physical row references',()=>{
  const p=parseDelimited('Name,Note\r\nA,"a,b"\r\nB,"x\ny"\r\nC,z',',');
  assert.equal(p.rows.length,3);assert.equal(p.rows[0].Note,'a,b');assert.equal(p.rows[1].Note,'x\ny');assert.equal(p.rows[2].__row,5);
