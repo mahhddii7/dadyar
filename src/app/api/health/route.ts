@@ -1,10 +1,11 @@
+import { APP_VERSION } from "@/server/version";
 import { NextResponse } from "next/server";
 import { getModelStatus, requestModel, modelErrorMessage } from "@/server/ai/provider";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  return NextResponse.json({ status: await getModelStatus() });
+  return NextResponse.json({ appVersion: APP_VERSION, status: await getModelStatus() });
 }
 
 export async function POST() {

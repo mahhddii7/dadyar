@@ -15,7 +15,7 @@ export interface ChatMessage {
 }
 
 function providerName(): ModelStatus["provider"] {
-  const value = (process.env.AI_PROVIDER || "openai-compatible").toLowerCase();
+  const value = (process.env.AI_PROVIDER || "ollama").toLowerCase();
   if (value === "openai-compatible") return value;
   if (value === "none") return value;
   return "ollama";
@@ -65,7 +65,7 @@ export function modelErrorMessage(error: unknown) {
 
 export async function requestModel(messages: ChatMessage[], jsonMode = false, parentSignal?: AbortSignal, format?: object): Promise<string> {
   const provider = providerName();
-  const signal = AbortSignal.any([AbortSignal.timeout(provider === "ollama" && jsonMode ? 120_000 : 60_000), ...(parentSignal ? [parentSignal] : [])]);
+  const signal = AbortSignal.any([AbortSignal.timeout(provider === "ollama" && jsonMode ? 240_000 : 60_000), ...(parentSignal ? [parentSignal] : [])]);
   if (provider === "none") throw new ProviderFailure("مدل زبانی غیرفعال است.");
   if (provider === "openai-compatible") {
     if (!process.env.AI_API_KEY) throw new ProviderFailure("AI_API_KEY تنظیم نشده است.");
@@ -93,7 +93,7 @@ export async function requestModel(messages: ChatMessage[], jsonMode = false, pa
       messages: jsonMode ? fitLocalMessages(messages) : messages,
       stream: false,
       ...(jsonMode ? { format: format ?? "json" } : {}),
-      options: { temperature: 0.1, num_ctx: localContextSize(), num_predict: jsonMode ? 1024 : 64 },
+      options: { temperature: 0.1, num_ctx: localContextSize(), num_predict: jsonMode ? 2048 : 64 },
     }),
     signal,
   });

@@ -44,3 +44,8 @@ export const actionFormat = z.toJSONSchema(actionSchema, { target: "draft-7", io
 export type ToolCall = z.infer<typeof toolSchema>;
 export type Query = Extract<ToolCall, { type: "query" }>;
 export type Filter = z.infer<typeof filterSchema>;
+
+// The last model turn must conclude; it cannot start another tool round.
+export const finalActionFormat = z.toJSONSchema(z.union([actionSchema.options[1], actionSchema.options[2]]), { target: "draft-7", io: "input" });
+
+export const planningActionFormat = z.toJSONSchema(actionSchema.options[0], { target: "draft-7", io: "input" });

@@ -22,5 +22,6 @@ export interface AnalysisReport {
   status: "answered" | "clarification" | "limited" | "model_error";
   evidence: EvidenceResult[];
   steps: number;
+  diagnostics?: string[];
   unreviewedSources: string[];
 }

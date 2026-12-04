@@ -1,4 +1,4 @@
-// Exercise real local Gemma with two synthetic questions that use the model workflow.
+// Exercise the configured real local model with two synthetic questions that use the model workflow.
 require('./register.cjs');
 const { randomUUID } = require('node:crypto');
 const { mkdtempSync, rmSync } = require('node:fs');
@@ -11,13 +11,14 @@ const { normalizeText } = require('../src/server/analysis/values.ts');
 
 async function main() {
   const temp = mkdtempSync(path.join(tmpdir(), 'dadyar-mac-eval-'));
+  require('@next/env').loadEnvConfig(process.cwd(), true);
   Object.assign(process.env, {
     DATA_DIR: temp, AI_PROVIDER: 'ollama', OLLAMA_BASE_URL: 'http://127.0.0.1:11434',
-    OLLAMA_MODEL: 'gemma3:4b', OLLAMA_NUM_CTX: '8192', AI_MAX_STEPS: '4',
+    OLLAMA_MODEL: process.env.OLLAMA_MODEL || 'qwen2.5vl:7b', OLLAMA_NUM_CTX: process.env.OLLAMA_NUM_CTX || '8192', AI_MAX_STEPS: process.env.AI_MAX_STEPS || '6',
   });
   try {
     const model = await getModelStatus();
-    if (!model.available) throw new Error('برنامهٔ Ollama را باز کن و دستور ollama pull gemma3:4b را اجرا کن. ' + model.message);
+    if (!model.available) throw new Error(model.message);
     const sales = {
       ...parseDelimited('وضعیت,مبلغ\nتأیید,۱۱\nلغو,۹۰\nتأیید,۲۶', ',', []),
       id: randomUUID(), name: 'سفارش‌های آزمایشی.csv', uploadedAt: '2026-01-01',

@@ -24,7 +24,7 @@ export function personIdColumn(columns: string[]) {
 export type InventorySeat = { building: string; floor: string; seat: string; person: string; occupied: boolean };
 type Roster = { source: SeatSource; rows: TableRow[] };
 
-export function rosterDemand(rosters: Roster[], inventory: InventorySeat[]) {
+export function rosterDemand(rosters: Roster[], inventory: InventorySeat[], capacityOnly = false) {
   const ids = new Set<string>();
   const inventoryById = new Map<string, InventorySeat[]>();
   const inventoryPerson = new Map<string, InventorySeat>();
@@ -54,7 +54,7 @@ export function rosterDemand(rosters: Roster[], inventory: InventorySeat[]) {
       ids.add(person);
       if (!index) citations.push(ref);
       const seatId = seat && normalizeText(row[seat]);
-      if (!seatId) continue;
+      if (!seatId || capacityOnly) continue;
       const b = building && normalizeText(row[building]), f = floor && normalizeText(row[floor]);
       const matches = (inventoryById.get(seatId) ?? []).filter(i => (!b || i.building === b) && (!f || i.floor === f));
       if (matches.length !== 1) throw problem("سیت این نفر در فهرست سیت‌ها پیدا نشد یا در چند مکان مشترک است. ساختمان و طبقهٔ تخصیص را مشخص کنید.");

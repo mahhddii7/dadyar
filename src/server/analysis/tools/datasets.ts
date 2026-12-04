@@ -38,6 +38,7 @@ export function createDatasets(sources: SourceFile[]) {
 export function datasetCatalog(datasets: Map<string, Dataset>) {
   return [...datasets.values()].map(dataset => ({
     id: dataset.id, name: dataset.label, rows: dataset.rows.length, complete: dataset.complete,
+    sampleRows: dataset.rows.slice(0, 3).map(row => Object.fromEntries(dataset.columns.map(column => [column, typeof row[column] === "string" ? String(row[column]).slice(0, 120) : row[column]]))),
     columns: dataset.columns, sources: dataset.citations.map(c => c.sourceId),
   }));
 }

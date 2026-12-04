@@ -68,19 +68,18 @@ function suggest(columns: string[]): SeatMapping {
     const matches = columns.filter(c => accepted.has(key(c.replaceAll(" › ","."))));
     if (matches.length === 1) mapping[field] = matches[0];
   }
-  const field = (pattern: RegExp, excluded: RegExp = /$^/) => columns.find(c => pattern.test(key(c)) && !excluded.test(key(c)));
-  if (!mapping.building) mapping.building = field(/building|ساختمان/u, /تعداد|ظرفیت|capacity/u);
-  if (!mapping.floor) mapping.floor = field(/floor|طبقه/u, /تعداد|ظرفیت|capacity/u);
-  if (!mapping.seat) mapping.seat = field(/seat|سیت|صندلی|جایگاه/u, /تعداد|ظرفیت|آزاد|خالی|occupied|free|capacity|نفر/u);
-  if (!mapping.capacity) mapping.capacity = field(/capacity|ظرفیت|تعدادکل|کلصندلی|کلسیت/u, /آزاد|خالی/u);
-  if (!mapping.free) mapping.free = field(/free|vacant|empty|available|آزاد|خالی/u, /نام|شناسه/u);
-  if (!mapping.people) mapping.people = field(/people|personcount|headcount|employee.?count|تعدادافراد|تعدادنفرات|تعدادکارمند|تعدادپرسنل/u);
-  mapping.occupant = personIdColumn(columns) ?? mapping.occupant ?? (mapping.seat
-    ? field(/person|employee|personnel|occupant|user|کارمند|پرسنل|شناسه.?نفر|کد.?نفر|مستقر/u, /building|floor|ساختمان|طبقه|seat|سیت|صندلی/u)
-    : undefined);
-  // A generic status can describe a department as easily as a seat.
-  if (mapping.seat && !mapping.status) mapping.status = columns.find(c => ["status","وضعیت"].includes(key(c))) ?? field(/seat.?status|وضعیت.?سیت|وضعیت.?صندلی/u);
-  if (!mapping.capacity && (mapping.seat || mapping.status || mapping.occupant) && !(mapping.free && mapping.people)) mapping.mode = "seats";
+  // Prefer identity columns when both a label and an ID are present. A fuzzy
+  // match is accepted only when unique; column order must not decide a join.
+  const field = (pattern: RegExp, excluded: RegExp = /$^/) => {
+    const matches = columns.filter(c => pattern.test(key(c)) && !excluded.test(key(c)));
+    return matches.length === 1 ? matches[0] : undefined;
+  };
+  if (!mapping.building) mapping.building = field(/^(buildingid|buildingcode|شناسهساختمان|کدساختمان)$/u) ?? field(/building|ساختمان/u, /تعداد|ظرفیت|capacity/u);
+  if (!mapping.floor) mapping.floor = field(/^(floorid|floorcode|شناسهطبقه|کدطبقه)$/u) ?? field(/floor|طبقه/u, /تعداد|ظرفیت|capacity/u);
+  if (!mapping.seat) mapping.seat = field(/^(seat|desk|سیت|صندلی|جایگاه)$|(?:seat|desk)(?:id|code|number)$|(?:شناسه|کد|شماره)(?:سیت|صندلی|جایگاه)$/u);
+  mapping.occupant = personIdColumn(columns) ?? mapping.occupant;
+  if (mapping.seat && !mapping.status) mapping.status = field(/^(status|وضعیت)$/u);
+  if (!mapping.capacity && mapping.seat && !(mapping.free && mapping.people)) mapping.mode = "seats";
   return mapping;
 }
 
@@ -105,7 +104,7 @@ function readCounts(row: TableRow, m: SeatMapping, hasRoster: boolean) {
     const cap = m.capacity ? count(row[m.capacity],m.capacity) : used! + free!;
     requireData(free === undefined || free <= cap, "تعداد صندلی آزاد از ظرفیت بیشتر است.");
     requireData(used === undefined || free === undefined || used + free === cap, "جمع افراد و سیت‌های خالی با ظرفیت ثبت‌شده سازگار نیست.");
-    return { cap, people: used ?? cap - free! };
+    return { cap, people: used ?? (free !== undefined ? cap - free : 0) };
   }
   const person = m.occupant ? row[m.occupant] : undefined;
   if (m.occupant) requireData(person == null || typeof person === "string" || typeof person === "number", `«${m.occupant}» باید نام یا شناسه باشد.`);
@@ -140,14 +139,14 @@ function scenario(label: string, places: Map<string,Place>, capacity: number, pe
   return result;
 }
 
-function validateMapping(s: SeatSource) {
+function validateMapping(s: SeatSource, hasRoster = false) {
   const m = s.mapping;
   const fields: SeatField[] = m.mode === "counts" ? ["building","floor","capacity","people","free"] : ["building","floor","seat","status","occupant"];
   const used = fields.map(f => m[f]).filter((c): c is string => Boolean(c));
   requireData(used.every(c => s.columns.includes(c)) && new Set(used).size === used.length, "ستون‌های انتخاب‌شده باید موجود و متمایز باشند.");
   requireData(m.building, "ستون نام ساختمان مشخص نیست.");
   if (m.mode === "counts") {
-    requireData([m.capacity,m.people,m.free].filter(Boolean).length >= 2, "برای ردیف‌های تعدادی، دو ستون از «ظرفیت قابل استفاده»، «تعداد افراد» و «سیت خالی» لازم است.");
+    requireData((hasRoster && m.capacity && !m.people && !m.free) || [m.capacity,m.people,m.free].filter(Boolean).length >= 2, "برای ردیف‌های تعدادی، دو ستون از «ظرفیت قابل استفاده»، «تعداد افراد» و «سیت خالی» لازم است.");
   } else {
     requireData(m.status || m.occupant, "برای هر صندلی، وضعیت اشغال یا شخص مستقر لازم است.");
   }
@@ -168,18 +167,16 @@ export function planSeating(question: string, plan: QueryPlan, files: SourceFile
   const tables = seatTables(files);
   const prepared = tables.map(prepareRows);
   const mappings = tables.map((s,i) => overrides[s.mappingKey] ?? suggest(prepared[i].columns));
-  const hasSeatInventory = mappings.some(m => m.mode === "seats" && m.seat && (m.status || m.occupant));
+  const inventoryTable = (m: SeatMapping, rows: TableRow[]) => Boolean(m.mode === "seats" && m.seat && (m.status ||
+    (m.occupant && rows.length && rows.every(row => label(row[m.seat!])) && rows.some(row => !label(row[m.occupant!])))));
+  const hasSeatInventory = mappings.some((m, i) => inventoryTable(m, prepared[i].rows));
   const sources = tables.map((s,i) => {
     const columns = prepared[i].columns;
     const mapping = mappings[i];
-    const occupantColumn = mapping.occupant;
-    const hasUnassignedSeats = Boolean(occupantColumn && prepared[i].rows.some(row => !label(row[occupantColumn])));
-    const seatFileName = /seat|sits?|سیت|صندلی/iu.test(s.name);
-    const role: SeatSource["role"] = hasSeatInventory
-      ? mapping.mode === "seats" && mapping.seat && (mapping.status || hasUnassignedSeats || seatFileName) ? "seat_inventory"
-        : personIdColumn(columns) ? "people_roster"
-        : columns.some(c => ["نامساختمان","نامطبقه","buildingname","floorname"].includes(key(c))) ? "building_lookup" : "supporting"
-      : mapping.mode === "counts" && !mapping.capacity && !(mapping.people && mapping.free) ? "supporting" : "capacity";
+    const role: SeatSource["role"] = inventoryTable(mapping, prepared[i].rows) ? "seat_inventory"
+      : personIdColumn(columns) && !mapping.capacity && !mapping.people && !mapping.free ? "people_roster"
+      : mapping.mode === "counts" && (mapping.capacity || (mapping.people && mapping.free)) ? "capacity"
+      : columns.some(c => ["نامساختمان","نامطبقه","buildingname","floorname"].includes(key(c))) ? "building_lookup" : "supporting";
     return { id: s.id, mappingKey: s.mappingKey, sheet: s.sheet, name: s.name, columns, mapping, role };
   });
   const report: SeatReport = { kind: "seating", sources, answer: "", scenarios: [] };
@@ -196,7 +193,7 @@ export function planSeating(question: string, plan: QueryPlan, files: SourceFile
     requireData(sources.length, "برای این محاسبه یک فایل جدولی انتخاب کنید.");
     const activeSources = hasSeatInventory ? sources.map((source,i) => ({ source, table: tables[i], rows: prepared[i].rows })).filter(x => x.source.role === "seat_inventory")
       : sources.map((source,i) => ({ source, table: tables[i], rows: prepared[i].rows })).filter(x => x.source.role === "capacity");
-    requireData(activeSources.length > 0, "فایل ظرفیت سیت یا فایل فهرست سیت‌ها پیدا نشد. فایل‌هایی با ردیف صندلی باید ستون‌های شناسه سیت و وضعیت سیت داشته باشند.");
+    requireData(activeSources.length > 0, "فایل ظرفیت سیت یا فایل فهرست سیت‌ها پیدا نشد. ستون‌های ظرفیت یا شناسهٔ سیت و تخصیص در فایل‌های انتخاب‌شده قابل تشخیص نیست. فایل نفرات به‌تنهایی ظرفیت کل و سیت خالی را مشخص نمی‌کند.");
     const buildingNames = new Map<string,string>(), floorNames = new Map<string,string>();
     if (hasSeatInventory) for (const [i,source] of sources.entries()) {
       if (source.role !== "building_lookup") continue;
@@ -218,7 +215,7 @@ export function planSeating(question: string, plan: QueryPlan, files: SourceFile
       if (!overrides[s.mappingKey] && m.seat && m.status && (m.capacity || m.free || m.people)) {
         throw new DataIssue("هم ستون‌های صندلی و هم مقادیر تعدادی وجود دارند. در تنظیم ستون‌ها مشخص کنید هر ردیف یک صندلی است یا یک گروه مستقل.");
       }
-      validateMapping(s);
+      validateMapping(s, rosters.length > 0);
       requireData(sourceRows.length, "جدول ردیفی ندارد.");
       requireData(!source.warnings?.some(w => /متوقف شد|محدود شد|بارگذاری نشدند/.test(w)), "بارگذاری این جدول به سقف ردیف رسید. بخش‌های مستقل و کامل داده را انتخاب کنید.");
       for (const [index,row] of sourceRows.entries()) {
@@ -261,7 +258,10 @@ export function planSeating(question: string, plan: QueryPlan, files: SourceFile
       }
     }
     location = "";
-    const roster = rosters.length ? rosterDemand(rosters, inventory) : undefined;
+    if (!hasSeatInventory && rosters.length && activeSources.some(item => item.source.mapping.people || item.source.mapping.free)) {
+      throw new DataIssue("هم تعداد اشغال تجمیعی و هم فهرست نفرات وجود دارد؛ ارتباط آن‌ها برای جلوگیری از دوباره‌شماری مشخص نیست.");
+    }
+    const roster = rosters.length ? rosterDemand(rosters, inventory, !hasSeatInventory) : undefined;
     const occupiedSeats = people;
     if (roster) { people = roster.demand; matchedRows += roster.rowsRead; proofs.push(...roster.citations); }
     const ignored = sources.filter(s => hasSeatInventory && s.role !== "seat_inventory" && s.role !== "people_roster").map(s => s.name);

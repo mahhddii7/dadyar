@@ -1,3 +1,4 @@
+import { APP_VERSION } from "@/server/version";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { getModelStatus } from "@/server/ai/provider";
@@ -13,7 +14,7 @@ import type { SeatReport } from "@/types/seating";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-export const maxDuration = 180;
+export const maxDuration = 600;
 
 const columnName = z.string().max(1000).optional();
 const seatMapping = z.object({
@@ -51,12 +52,16 @@ const requestSchema = z.object({
     .default([]),
 });
 
+function respond(body: Record<string, unknown>, init?: ResponseInit) {
+  return NextResponse.json({ ...body, appVersion: APP_VERSION }, init);
+}
+
 export async function POST(request: Request) {
   try {
     const body = requestSchema.parse(await request.json());
     const introduction = assistantInfo(body.question);
     if (introduction)
-      return NextResponse.json({
+      return respond({
         answer: introduction,
         result: null,
         plan: { intent: "assistant_info", sourceIds: [] },
@@ -67,18 +72,18 @@ export async function POST(request: Request) {
         modelAvailable: false,
       });
     if (!body.sourceIds.length)
-      return NextResponse.json(
+      return respond(
         { error: "برای تحلیل، دست‌کم یک فایل را انتخاب کنید." },
         { status: 400 },
       );
     const sources = await sourceRepository.getMany(body.sourceIds);
     if (!sources.length)
-      return NextResponse.json(
+      return respond(
         { error: "فایل معتبری برای تحلیل انتخاب نشده است." },
         { status: 400 },
       );
     if (sources.length !== new Set(body.sourceIds).size)
-      return NextResponse.json(
+      return respond(
         {
           error:
             "یکی از فایل‌های انتخاب‌شده پیدا نشد؛ فهرست منابع را تازه‌سازی کنید.",
@@ -108,7 +113,7 @@ export async function POST(request: Request) {
             ),
         )
       ) {
-        return NextResponse.json(
+        return respond(
           {
             error:
               "حداقل یک فایل ناقص استخراج شده است؛ برای برنامهٔ واگذاری، هشدار استخراج را رفع و فایل را دوباره بارگذاری کنید.",
@@ -122,7 +127,7 @@ export async function POST(request: Request) {
         sources.filter((s) => s.kind === "table"),
         body.seatMappings ?? {},
       );
-      return NextResponse.json({
+      return respond({
         answer: (result.answerData as SeatReport).answer,
         result: result.answerData,
         plan: result.plan,
@@ -159,7 +164,7 @@ export async function POST(request: Request) {
       ).values(),
     ];
     const modelStatus = await getModelStatus();
-    return NextResponse.json({
+    return respond({
       ...analysis,
       plan: { intent: "analysis", sourceIds: body.sourceIds },
       sources: publicSources,
@@ -180,12 +185,12 @@ export async function POST(request: Request) {
     });
   } catch (error) {
     if (error instanceof z.ZodError)
-      return NextResponse.json(
+      return respond(
         { error: "متن سؤال یا فایل‌های انتخاب‌شده معتبر نیست." },
         { status: 400 },
       );
     const message =
       error instanceof Error ? error.message : "پاسخ‌گویی انجام نشد.";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return respond({ error: message }, { status: 500 });
   }
 }

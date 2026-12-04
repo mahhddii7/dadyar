@@ -1,7 +1,7 @@
 import type { ChatMessage } from "./provider";
 import { ProviderFailure } from "./http";
 
-export const defaultLocalModel = "gemma3:4b";
+export const defaultLocalModel = "qwen2.5vl:7b";
 
 export function localContextSize() {
   const value = Number(process.env.OLLAMA_NUM_CTX ?? 8192);
@@ -39,9 +39,29 @@ function compact(value: unknown, limit: number, field = ""): unknown {
 export function fitLocalMessages(messages: ChatMessage[]): ChatMessage[] {
   // Estimate conservatively and reserve generation space. Runtime tokenization
   // depends on the exact model. Never silently drop the question or system rules.
-  const budget = (localContextSize() - 1152) * 1.8;
+  const budget = (localContextSize() - 2304) * 1.8;
+  // Retain every computed observation once, without replaying repeated model
+  // plans/invalid answers. The original question and the latest repair survive.
+  let input = messages;
+  if (messages.length > 3) {
+    const results = new Map<string, unknown>();
+    let validationError: unknown;
+    let instruction: unknown;
+    for (const message of messages.slice(2)) {
+      if (message.role !== "user") continue;
+      try {
+        const body = JSON.parse(message.content);
+        for (const result of body.toolResults ?? []) results.set(result.id ?? JSON.stringify(result), result);
+        if (body.validationError) validationError = body.validationError;
+        if (body.instruction) instruction = body.instruction;
+      } catch { /* Keep non-JSON conversations unchanged below. */ }
+    }
+    if (results.size || validationError || instruction) input = [messages[0], messages[1], {
+      role: "user", content: JSON.stringify({ toolResults: [...results.values()], validationError, instruction }),
+    }];
+  }
   for (const limit of [10, 5, 2, 1]) {
-    const fitted = messages.map((message, i) => {
+    const fitted = input.map((message, i) => {
       if (!i || message.role !== "user") return message;
       try {
         const data = JSON.parse(message.content);
