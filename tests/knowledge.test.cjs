@@ -25,6 +25,17 @@ const note={id:randomUUID(),name:'note.txt',kind:'document',text:read('note.txt'
 const all=[seats,people,buildings,note];
 const plan=(sources,q='کدوم طبقه رو بفروشم؟')=>planSeating(q,{intent:'seat_release'},sources,{}).answerData;
 
+test('natural Persian sell question triggers the data planner and seat rows infer occupancy without status',()=>{
+  const question='میخوام ساختمان هارو پس بدم. به ترتیب کدوم ساختمان یا طبقه رو پس بدم که همه سیت داشته باشن';
+  assert.ok(isSeatReleaseQuestion(question));
+  const statusless=table('seats-statusless.csv',read('seats.csv').split('\n').map(line=>line.split(',').filter((_,i)=>i!==3).join(',')).join('\n'));
+  const p=plan([statusless,people,buildings],question);
+  assert.equal(p.issue,undefined,p.answer);
+  assert.deepEqual([p.capacity,p.demand],[7,5]);
+  assert.ok(p.answer.includes('فهرست نفرات ۵ نفر یکتا دارد'));
+  assert.match(p.answer,/وضعیت سیت در فایل موجود نیست/u);
+  assert.equal(p.sources[0].role,'seat_inventory');
+});
 test('sale plans use all seven seats and all five people, including unassigned people',()=>{
   assert.ok(isSeatReleaseQuestion('کدوم طبقه رو بفروشم؟'));
   const p=plan([seats,people,buildings]);
